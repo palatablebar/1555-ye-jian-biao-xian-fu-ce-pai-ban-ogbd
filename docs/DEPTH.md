@@ -16,6 +16,7 @@ AI/ML · 传统ML · 中型
 | M6 | 季节分组 | 差异定位和外推审查 | `src/linebeads/seasonal_mix/service.py` | `tests/test_seasonal_mix.py` |
 | M7 | 复测工位 | 硬规则与额度分配 | `src/linebeads/retrocheck_slots/service.py` | `tests/test_retrocheck_slots.py` |
 | M8 | 标线留证 | 单据及额度证据 | `src/linebeads/marking_evidence/service.py` | `tests/test_marking_evidence.py` |
+| M9 | 人工判读补读 | 补读清单、试算与回填定案 | `src/linebeads/review_queues/service.py` | `tests/test_review_queues.py` |
 
 ## 深度登记
 
@@ -30,3 +31,6 @@ AI/ML · 传统ML · 中型
 | TRAP-44 | 校准样本不足 | 分派前转人工判读并保留原因 | `src/linebeads/night_accuracy/service.py` | `tests/test_night_accuracy.py::test_empty_calibration_requires_review` |
 | TRAP-53 | 单条推断与混批 | 复用冻结参数，各条估计完全一致 | `src/linebeads/bead_kernel/service.py` | `tests/test_bead_kernel.py::test_input_batch_invariance` |
 | TRAP-54 | 特征版本与模型不配对 | 拒绝继续推断并要求重拟合 | `src/linebeads/bead_kernel/service.py` | `tests/test_bead_kernel.py::test_mismatched_model_input_version_fails` |
+| TRAP-61 | 同区同量项重复计工时 | 按 (作业区, 量项) 去重，多单共用一份工时 | `src/linebeads/review_queues/service.py` | `tests/test_review_queues.py::test_same_cohort_same_measure_shares_one_work_unit` |
+| TRAP-62 | 非暂停却没有可信区间 | 不能在候选/观察间定性，回填后留待判 | `src/linebeads/review_queues/service.py` | `tests/test_review_queues.py::test_non_pause_without_interval_is_left_pending` |
+| TRAP-63 | 预算内补读选单 | 先最大化定案单量，再最小化工时，单号兜底保证换序一致 | `src/linebeads/review_queues/service.py` | `tests/test_review_queues.py::test_tie_break_is_deterministic_lowest_key` |

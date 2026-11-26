@@ -9,7 +9,10 @@ from .bead_kernel import service as model_service
 from .night_accuracy import service as calibration_service
 from .seasonal_mix import service as monitor_service
 from .retrocheck_slots import service as dispatch_service
+from .retrocheck_slots.contracts import Policy as dispatch_policy
 from .marking_evidence import service as audit_service
+from .review_queues import service as review_service
+from .review_queues import evidence as review_evidence
 from .surface_windows import contracts as window_contract
 
 PRESET = Path(__file__).resolve().parents[2] / 'sample_data' / 'lane_samples_sample.json'
@@ -20,7 +23,8 @@ MODULES = (('lane_samples', '路段测点'),
  ('night_accuracy', '夜测回放'),
  ('seasonal_mix', '季节分组'),
  ('retrocheck_slots', '复测工位'),
- ('marking_evidence', '标线留证'))
+ ('marking_evidence', '标线留证'),
+ ('review_queues', '人工判读补读'))
 DISPLAY = {'title': '夜间标线复测排班',
  'object_name': '标线路段',
  'unit': '衰减分',
@@ -106,7 +110,11 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
     baseline = monitor_service.fit_baseline(features.train,apply_stamp)
     drift = monitor_service.scan_current(baseline,features.live,apply_stamp)
     checked_live=grader(scored)
+    policy = dispatch_policy.select(capacity, mode)
     allocation = dispatch_service.plan_jobs(checked_live,drift.domain,capacity,mode)
+    review_plan = review_service.build_review_queues(
+        checked_live, allocation.jobs, features.live, features.train,
+        state, kernel, fitted_calibration, policy, capacity)
     closed = audit_service.close_batch(tuple(documents),intake,windows,allocation,apply_stamp,kernel.name,mode)
     performance = calibration_service.performance(evaluated)
     states = dict(closed.totals.states)
@@ -137,6 +145,15 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
         stage_at(6, f'本班占用 {allocation.capacity-allocation.balance} / {allocation.capacity} 个工位单位', dispatch_service.action_evidence(allocation) + dispatch_service.operating_group(checked_live, allocation)),
         stage_at(7, f'处置凭证 {closed.stamp} · 额度守恒', audit_service.reconciliation_evidence(closed) + field_evidence['执行业务单']),
     ]
+    review_section = stage_at(
+        8,
+        f'人工判读补读清单 · 签发 {len(review_plan.targets)} 单，占用 {review_plan.work_units} / {review_plan.budget} 份工时',
+        review_evidence.review_summary(review_plan)
+        + review_evidence.checklist_rows(review_plan)
+        + review_evidence.work_share_rows(review_plan),
+        [{'单号': item.key, '原因': 'NO_REFERENCE', '说明': '同区没有成熟训练单提供读数，留待判'}
+         for item in review_plan.unsupported])
+    details.append(review_section)
     details[6]['operating_rows'] = operating_rows
     details[6]['operating_title'] = '标线干面对照单'
     points = [{'label': row['key'], 'value': row['estimate'], 'state': row['state'], 'zone': row['zone'],
@@ -156,6 +173,7 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
               'policy_hash': closed.policy_hash, 'feature_stamp': state.fingerprint,
               'model': kernel.name, 'run_id': closed.stamp, 'object_name': DISPLAY['object_name'],
               'unit': DISPLAY['unit'], 'sections': details, 'flow_counts': list(states.items()),
+              'review_queue': review_payload(review_plan),
               'measures': {'retro_cd': ('当前反光系数', 'mcd'),
  'age_days': ('涂覆后天数', '天'),
  'wet_pct': ('潮湿面积', '%'),
@@ -168,3 +186,19 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
 def preview(capacity=12, mode='balanced'):
     fixture = open_fixture()
     return execute(fixture['records'], capacity, mode, as_of=fixture['as_of'])
+
+
+def review_payload(plan):
+    from dataclasses import asdict
+    return {
+        'budget': plan.budget,
+        'work_units': plan.work_units,
+        'balance': plan.balance,
+        'work_items': [{'作业区': zone, '量项': field} for zone, field in plan.work_items],
+        'targets': [asdict(item) for item in plan.targets],
+        'readings': [asdict(item) for item in plan.readings],
+        'trials': {key: asdict(item) for key, item in plan.trials.items()},
+        'expected': plan.expected,
+        'deferred': [asdict(item) for item in plan.deferred],
+        'unsupported': [asdict(item) for item in plan.unsupported],
+    }
